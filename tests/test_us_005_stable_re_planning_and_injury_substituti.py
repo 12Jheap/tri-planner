@@ -116,3 +116,20 @@ def test_ac_023_every_plan_version_is_appended_never_overwritten_to_a_plan_s(tmp
     assert v1.assignment() == plan.assignment()
     assert v2.assignment() == res.plan.assignment()
     assert v2.placement("run-long-as-bike").reason == "injury_remap"
+
+
+def test_partial_replan_requires_opt_in_and_preserves_key_priority():
+    cfg, plan = _setup()
+    slots = calendar_for_week(cfg, MON)
+    now = datetime(2026, 11, 1, 8)
+    # Only one Monday slot remains. Two different sports can train here.
+    gone = [slot_uid(k) for k in slots[1:]]
+    assert replan(cfg, plan, now, unavailable_slots=gone).plan.status == "infeasible"
+    result = replan(cfg, plan, now, unavailable_slots=gone, allow_key_drops=True)
+    assert len(result.plan.placements) == 2
+    for p in result.plan.placements:
+        assert p.session.key and p.facility_ok and p.slot == slots[0]
+    assert any("Key sessions left out" in note for note in result.notes)
+    assert {m.session_id for m in result.moves if m.reason == "no_room"} == {
+        s.id for s in result.plan.dropped
+    }

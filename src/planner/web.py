@@ -1,6 +1,6 @@
 """The planner as a website you run on your own computer: `tri-plan web`.
 
-Single athlete, no accounts, no cloud. Everything is still the same files in
+The default app serves a single athlete. See hosted.py for invite-only access. Everything is still the same files in
 `out/` and your config, so the CLI and the website can be mixed freely.
 Use `--host 0.0.0.0` to open it from your phone on the same wifi.
 """
@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import available_timezones
 
 import yaml
 from flask import (
@@ -27,6 +28,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from werkzeug.wrappers import Response
@@ -39,7 +41,14 @@ from planner.friendly import parse_injury
 from planner.garmin import Fetcher, Getter
 from planner.profile import ZONE_NAMES, mmss
 from planner.report import completion_by, week_type
-from planner.service import PlannerError, Workspace, effort_note, placements_on, slot_label
+from planner.service import (
+    PlannerError,
+    ReplanConflict,
+    Workspace,
+    effort_note,
+    placements_on,
+    slot_label,
+)
 from planner.sessions import how_to
 from planner.solver import Placement, slot_uid
 from planner.targets import DEFAULT_HOURS, MAX_HOURS, is_recovery_week, phase_for
@@ -86,14 +95,27 @@ def _dur(seconds: int) -> str:
 
 def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
                garmin_fetch: Fetcher | None = None, garmin_get: Getter | None = None,
-               background: bool = True) -> Flask:
-    app = Flask(__name__, template_folder=str(HERE / "templates"),
+               background: bool = True, *, hosted_app: Flask | None = None) -> Flask:
+    hosted = hosted_app is not None
+    app = hosted_app or Flask(__name__, template_folder=str(HERE / "templates"),
                 static_folder=str(HERE / "static"))
-    app.secret_key = secrets.token_hex(16)
-    token = secrets.token_urlsafe(16)  # stops other websites posting to this one
+    if not hosted:
+        app.secret_key = secrets.token_hex(32)
+
+    def csrf_token() -> str:
+        return session.setdefault("csrf", secrets.token_urlsafe(32))
+
+    def return_page() -> str:
+        target = request.form.get("next", "")
+        if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+            return target
+        return url_for("today")
+
     sync_lock = threading.Lock()
 
     def garmin_connected() -> bool:
+        if hosted:
+            return False
         return garmin_fetch is not None or (garmin.library_installed() and garmin.key_available())
 
     def refresh() -> None:
@@ -130,16 +152,16 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
     @app.context_processor
     def _globals() -> dict[str, Any]:
         return {
-            "token": token, "how_to": how_to, "fmt_min": _fmt_min, "nice": _nice,
+            "hosted": hosted, "token": csrf_token(), "how_to": how_to, "fmt_min": _fmt_min, "nice": _nice,
             "reasons": REASON_TEXT, "nav": request.endpoint, "zone_names": ZONE_NAMES,
             "mmss": mmss, "dur": _dur, "garmin_ready": garmin_connected(),
         }
 
     @app.before_request
     def _guard() -> Response | None:
-        if request.method == "POST" and request.form.get("token") != token:
+        if request.method == "POST" and request.form.get("token") != csrf_token():
             abort(400, "This form is out of date. Reload the page and try again.")
-        if request.endpoint not in ("setup", "setup_save", "static") and not configured():
+        if request.endpoint not in ("setup", "setup_save", "static", "login", "logout") and not configured():
             if ws.config_path.exists():
                 flash(f"{ws.config_path} has a problem: fix it here.", "error")
                 return redirect(url_for("setup", raw=1))
@@ -150,7 +172,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
     @app.errorhandler(ValueError)
     def _planner_error(err: Exception) -> Response:
         flash(str(err), "error")
-        return redirect(request.referrer or url_for("today"))
+        return redirect(return_page())
 
     # ---- helpers ----------------------------------------------------------------------
     def card(p: Placement, log: dict[str, LogRow], today: date) -> dict[str, Any]:
@@ -184,11 +206,18 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         upcoming = []
         if plan:
             catch_up = [card(p, log, now_.date()) for p in plan.placements
-                        if p.slot.on and p.slot.on < day and not (
+                        if p.slot.on and p.slot.on < min(day, now_.date()) and not (
                             log.get(p.session.id) and log[p.session.id].logged)]
             upcoming = [p for p in plan.placements if p.slot.on and p.slot.on > day][:3]
+        strip = []
+        for i in range(7):
+            d = week + timedelta(days=i)
+            sports = [p.session.discipline for p in placements_on(plan, d)] if plan else []
+            strip.append((d, sports))
+        race = ws.cfg.race_date
         return render_template(
-            "today.html", day=day, week=week, plan=plan, cards=cards, catch_up=catch_up,
+            "today.html", strip=strip, race=race, distance=ws.cfg.race,
+            phase=phase_for(week, race, ws.cfg.race), day=day, week=week, plan=plan, cards=cards, catch_up=catch_up,
             upcoming=upcoming, summary=ws.summary(week), banners=banners(day),
             is_today=day == now_.date(), prev=day - timedelta(days=1),
             next=day + timedelta(days=1), athlete=ws.cfg.athlete,
@@ -293,7 +322,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         if not uploads:
             raise PlannerError("Choose one or more .fit or .zip files first.")
         _import_report(ws.import_uploads(uploads), "Imported")
-        return redirect(request.form.get("next") or url_for("today"))
+        return redirect(return_page())
 
     @app.post("/import/watch")
     def import_watch() -> Response:
@@ -301,7 +330,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         if not folder or not Path(folder).expanduser().is_dir():
             raise PlannerError("Plug the watch in (or check the watch folder on Profile).")
         _import_report(ws.import_files([Path(folder).expanduser()]), "From the watch")
-        return redirect(request.form.get("next") or url_for("today"))
+        return redirect(return_page())
 
     @app.post("/sync")
     def sync() -> Response:
@@ -323,7 +352,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
             flash("Recorded but not in the plan: " + "; ".join(st.extras) + ".", "info")
         if st.unreadable:
             flash("Couldn't read: " + ", ".join(st.unreadable) + ".", "error")
-        return redirect(request.form.get("next") or url_for("today"))
+        return redirect(return_page())
 
     @app.post("/ease")
     def ease() -> Response:
@@ -332,7 +361,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         ws.ease_session(week, f["session"])
         flash("Made easy: same time and place, easy effort. The hard work can wait a day.",
               "ok")
-        return redirect(f.get("next") or url_for("today"))
+        return redirect(return_page())
 
     @app.get("/garmin/heart-rates")
     def garmin_hr() -> str | Response:
@@ -417,7 +446,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
             if row.pain:
                 flash("Pain noted. Two sessions in a row with pain pauses that sport until "
                       "a physio clears you.", "info")
-        return redirect(f.get("next") or url_for("today"))
+        return redirect(return_page())
 
     @app.get("/replan")
     def replan_form() -> str:
@@ -449,12 +478,20 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         if f.get("injury_sport"):
             days = f.get("injury_days", "7").strip() or "7"
             injuries.append(parse_injury(f"{f['injury_sport']}:{days}", now_.date()))
-        res = ws.replan(now_, unavailable=f.getlist("gone"), flags=f.getlist("flag"),
-                        injuries=injuries, clear_injuries=f.getlist("clear"))
+        try:
+            res = ws.replan(now_, unavailable=f.getlist("gone"), flags=f.getlist("flag"),
+                            injuries=injuries, clear_injuries=f.getlist("clear"),
+                            allow_key_drops=bool(f.get("allow_key_drops")))
+        except ReplanConflict:
+            flash("The remaining slots can't fit all required sessions. Your schedule is "
+                  "unchanged. Check any sport pauses below. Add availability in Profile or "
+                  "allow key sessions to be left out.", "error")
+            return replan_form()
         moves = [{"id": m.session_id, "from": slot_label(m.from_slot),
                   "to": slot_label(m.to_slot) if m.to_slot else "dropped",
                   "why": m.reason.replace("_", " ")} for m in res.moves]
         labels = {p.session.id: _nice(p.session) for p in res.plan.placements}
+        labels.update({s.id: _nice(s) for s in res.plan.dropped})
         sports: dict[str, str] = {p.session.id: p.session.discipline
                                   for p in res.plan.placements}
         for m in res.moves:  # dropped sessions aren't in the new plan
@@ -464,14 +501,22 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
 
     @app.get("/progress")
     def progress() -> str:
-        log = ws.log()
+        current = week_start(clock().date())
+        log = [row for row in ws.log() if row.week <= current]
         weeks = list(reversed(weekly_summaries(log)))
+        # An unfinished week can extend the streak but cannot break it until Sunday ends.
+        met = {w.week for w in weeks if w.ratio >= 0.5}
+        cursor = current if current in met else current - timedelta(weeks=1)
+        streak = 0
+        while cursor in met:
+            streak += 1
+            cursor -= timedelta(weeks=1)
         model = AdherenceModel(*ws.prior).update(log)
         slots = [{"key": k, "p": model.p(k), "n": sum(model.counts[k])}
                  for k in sorted(model.counts, key=lambda k: -model.p(k))]
         by_sport = completion_by(log, "discipline")
         by_type = completion_by(log, "week_type")
-        return render_template("progress.html", weeks=weeks, slots=slots, by_sport=by_sport,
+        return render_template("progress.html", streak=streak, weeks=weeks, slots=slots, by_sport=by_sport,
                                by_type=by_type, label=slot_label)
 
     @app.get("/files/<week>/<kind>")
@@ -507,6 +552,22 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         form: dict[str, Any] = {"athlete": "", "race": "sprint", "race_date": "",
                                 "profile": {}, "locations": [], "slots": {},
                                 "overrides": [], "templates": []}
+        if not cfg and request.args.get("sample") and not ws.config_path.exists():
+            form.update(
+                locations=[{"name": "Home", "kit": {"outdoor_run", "road_bike"}, "hours": {}},
+                           {"name": "Sports centre", "kit": {"pool", "gym", "wattbike"},
+                            "hours": {"pool": "weekdays 16-20; weekends 8-12"}}],
+                slots={day: [{"start": datetime.strptime(start, "%H:%M"),
+                              "end": datetime.strptime(end, "%H:%M"), "location": loc}]
+                       for day, start, end, loc in [
+                           ("mon", "17:00", "18:00", "Sports centre"),
+                           ("tue", "07:00", "08:00", "Home"),
+                           ("wed", "17:00", "18:00", "Sports centre"),
+                           ("thu", "07:00", "08:00", "Home"),
+                           ("sat", "09:00", "11:00", "Home"),
+                           ("sun", "09:00", "10:30", "Sports centre"),
+                       ]},
+            )
         if cfg:
             tmpl = cfg.templates[cfg.default_template]
             prof = cfg.profile
@@ -528,14 +589,16 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
             }
         return render_template(
             "setup.html", form=form, days=DAYS, facilities=FACILITY_NAMES, windowed=WINDOWED,
+            timezones=sorted(available_timezones()), timezone=cfg.timezone if cfg else "",
             raw_text=raw_text, show_raw=bool(request.args.get("raw")), first=cfg is None,
             default_hours=DEFAULT_HOURS, zones=cfg.profile.table() if cfg else [],
             known=cfg.profile.known if cfg else [],
             experiment=cfg.experiment_start.isoformat() if cfg and cfg.experiment_start else "",
             watch_folder=cfg.watch_folder or "" if cfg else "",
             strength=cfg.strength if cfg else True,
-            next_monday=week_start(clock().date()) + timedelta(days=7),
-            garmin_lib=garmin.library_installed(), garmin_key=garmin.key_available(),
+            next_monday=week_start(clock().date() if cfg or now else date.today()) + timedelta(days=7),
+            garmin_lib=not hosted and garmin.library_installed(),
+            garmin_key=not hosted and garmin.key_available(),
             key_file=garmin.KEY_FILE, sync=ws.sync_status() if cfg else None,
         )
 
@@ -558,7 +621,7 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
                 except ValueError:
                     raise ValueError(f"{k.replace('_', ' ')} should be a number") from None
         data["profile"] = profile
-        data.setdefault("timezone", "Europe/London")
+        data["timezone"] = f.get("timezone") or data.get("timezone") or "Europe/London"
         data.pop("experiment_start", None)
         if f.get("experiment") and f.get("experiment_start"):
             data["experiment_start"] = date.fromisoformat(f["experiment_start"])
@@ -591,8 +654,12 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
         for d in DAYS:
             starts, ends, locs = (f.getlist(f"slot-{d}-{x}") for x in ("start", "end", "loc"))
             for s, e, loc in zip(starts, ends, locs, strict=False):
+                if bool(s) != bool(e):
+                    raise ValueError(f"Enter both times for {d.title()} or remove the slot.")
                 if s and e:
                     slots.append({"day": d, "start": s, "end": e, "location": loc})
+        if not slots:
+            raise ValueError("Add at least one time when you can train.")
         default = data.get("default_template") or "normal"
         templates = data.get("templates") or {}
         templates[default] = {"slots": slots}
@@ -624,13 +691,16 @@ def create_app(ws: Workspace, now: Callable[[], datetime] | None = None,
                 header = "# Saved by tri-plan web. Edit here or in the app.\n"
                 ws.config_path.write_text(header + to_yaml(data), encoding="utf-8")
         except (ConfigError, ValueError, yaml.YAMLError) as err:
+            if request.accept_mimetypes.best == "application/json":
+                return app.json.response(error=f"Not saved: {err}")
             flash(f"Not saved: {err}", "error")
             return redirect(url_for("setup", raw=1 if f.get("mode") == "raw" else None))
         ws.reload()
         flash("Saved.", "ok")
-        if ws.plan(week_start(clock().date())) is None:
-            return redirect(url_for("week_view"))
-        return redirect(url_for("setup"))
+        destination = "week_view" if ws.plan(week_start(clock().date())) is None else "setup"
+        if request.accept_mimetypes.best == "application/json":
+            return app.json.response(destination=url_for(destination))
+        return redirect(url_for(destination))
 
     return app
 

@@ -148,9 +148,11 @@ def plan_week(
     time_limit: float = 10.0,
     max_minutes: Mapping[str, int] | None = None,
     day_cap: int | None = None,
+    allow_key_drops: bool = False,
 ) -> Plan:
     """Place `sessions` into dated `slots`.
 
+    allow_key_drops: prioritise the number of Key sessions when a re-plan cannot fit all.
     p_complete: slot.key -> probability the athlete actually trains in that slot.
     fixed: session_id -> slot_uid that must not change (frozen sessions).
     previous: session_id -> slot_uid from the last plan; moving away costs `churn_penalty`.
@@ -189,7 +191,7 @@ def plan_week(
 
     # Fast, readable diagnosis before modelling.
     for s in sessions:
-        if s.key and not any(sid == s.id for sid, _ in offsets):
+        if not allow_key_drops and s.key and not any(sid == s.id for sid, _ in offsets):
             return Plan(
                 status="infeasible",
                 facility_aware=facility_aware,
@@ -201,7 +203,7 @@ def plan_week(
             )
     key_minutes = sum(s.duration_min for s in sessions if s.key)
     capacity = sum(k.minutes for k in slots)
-    if key_minutes > capacity:
+    if not allow_key_drops and key_minutes > capacity:
         return Plan(
             status="infeasible",
             facility_aware=facility_aware,
@@ -213,7 +215,7 @@ def plan_week(
         plan = _solve(
             sessions, slots, by_uid, offsets, p_complete, fixed, previous, churn_penalty,
             stacking_penalty, default_p, time_limit, facility_aware, forbidden_pairs, config,
-            max_minutes or {}, sized, day_cap,
+            max_minutes or {}, sized, day_cap, allow_key_drops,
         )
         if plan.status == "infeasible":
             break
@@ -221,6 +223,10 @@ def plan_week(
         if clash is None:
             break
         forbidden_pairs.add(clash)
+    else:
+        # The final candidate still violates a window. Never export that placement.
+        return Plan(status="infeasible", facility_aware=facility_aware,
+                    reason="Shared sessions exceed facility opening hours.")
     plan.solve_seconds = _time.perf_counter() - started
     plan.notes = fit_notes + plan.notes
     return plan
@@ -244,6 +250,7 @@ def _solve(
     max_minutes: Mapping[str, int],
     sized: Mapping[tuple[str, str], Session],
     day_cap: int | None,
+    allow_key_drops: bool,
 ) -> Plan:
     m = cp_model.CpModel()
     x = {pair: m.NewBoolVar(f"x[{pair[0]},{pair[1]}]") for pair in offsets}
@@ -270,13 +277,16 @@ def _solve(
 
     for s in sessions:
         vars_ = by_session.get(s.id, [])
-        if s.key:
+        if s.key and not allow_key_drops:
             m.Add(sum(vars_) == 1).OnlyEnforceIf(assume(f"place Key session '{s.id}'"))
         else:
             m.Add(sum(vars_) <= 1)
 
     for sid, uid in fixed.items():
-        if (sid, uid) in x:
+        if (sid, uid) not in x:
+            return Plan(status="infeasible", facility_aware=facility_aware,
+                        reason=f"Frozen session {sid} no longer fits its slot.")
+        else:
             m.Add(x[(sid, uid)] == 1).OnlyEnforceIf(assume(f"keep frozen session '{sid}'"))
 
     for uid, items in by_slot.items():
@@ -396,12 +406,19 @@ def _solve(
             over = m.NewIntVar(0, 24 * 60, f"over[{day}]")
             m.Add(over >= sum(s.duration_min * v for s, v in items) - day_cap)
             terms.append(-round(SCALE * DAY_OVER_COST) * over)
-    m.Maximize(sum(terms))
     m.AddAssumptions(literals)
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit
     solver.parameters.num_workers = 8
+    if allow_key_drops:
+        # Lexicographic objective: retain the most Key sessions, then optimise
+        # using the same value, adherence and movement costs as a normal week.
+        keys_kept = sum(v for (sid, uid), v in x.items() if sess[sid].key)
+        m.Maximize(keys_kept)
+        if solver.Solve(m) in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            m.Add(keys_kept >= int(solver.ObjectiveValue()))
+    m.Maximize(sum(terms))
     status = solver.Solve(m)
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):

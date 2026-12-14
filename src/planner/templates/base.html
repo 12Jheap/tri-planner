@@ -6,11 +6,8 @@
   <meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
   <title>{% block title %}tri-planner{% endblock %}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2317171a'/><path d='M8 21h16M8 16h11M8 11h6' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+  <link rel="icon" href="{{ url_for('static', filename='mark.svg') }}">
 </head>
 <body>
 {% set icons = {
@@ -23,7 +20,8 @@
 } %}
 <header class="top">
   <div class="inner">
-    <a class="brand" href="{{ url_for('today') }}">tri-planner</a>
+    <a class="brand" href="{{ url_for('today') }}"><img width="34" height="32" alt="" src="{{ url_for('static', filename='mark.svg') }}">tri-planner</a>
+    {% if nav != 'login' and not first %}
     <nav class="tabs" aria-label="Main">
       <a href="{{ url_for('today') }}" class="{{ 'on' if nav in ('today', 'session_detail') }}">{{ icons.today|safe }}Today</a>
       <a href="{{ url_for('week_view') }}" class="{{ 'on' if nav == 'week_view' }}">{{ icons.week|safe }}Week</a>
@@ -32,6 +30,13 @@
       <a href="{{ url_for('progress') }}" class="{{ 'on' if nav == 'progress' }}">{{ icons.progress|safe }}Progress</a>
       <a href="{{ url_for('setup') }}" class="{{ 'on' if nav == 'setup' }}">{{ icons.profile|safe }}Profile</a>
     </nav>
+    {% endif %}
+    {% if hosted and nav != 'login' %}
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="quiet">Sign out</button>
+    </form>
+    {% endif %}
   </div>
 </header>
 <main class="{% block main_class %}{% endblock %}">

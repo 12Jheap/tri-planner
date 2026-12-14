@@ -142,6 +142,7 @@ def replan(
     log: Iterable[LogRow] = (),
     ledger: DebtLedger | None = None,
     churn_penalty: float = 0.3,
+    allow_key_drops: bool = False,
 ) -> ReplanResult:
     """Rebuild the rest of the week from `now`.
 
@@ -213,6 +214,14 @@ def replan(
         to_plan, slots, config, p_complete,
         fixed=fixed, previous=reference, churn_penalty=churn_penalty,
     )
+    if new.status == "infeasible" and allow_key_drops:
+        new = plan_week(
+            to_plan, slots, config, p_complete, fixed=fixed, previous=reference,
+            churn_penalty=churn_penalty, allow_key_drops=True,
+        )
+        omitted = [s.title for s in new.dropped if s.key]
+        if omitted:
+            notes.append("Key sessions left out: " + ", ".join(omitted) + ".")
     if new.status == "infeasible":
         notes.append(f"Couldn't fit everything: {new.reason}")
         return ReplanResult(

@@ -34,14 +34,24 @@
 </div>
 {% endmacro %}
 {% block body %}
+{% if first %}
+<section class="scene"><div class="eyebrow">Getting started</div>
+<h1>Set up your week</h1>
+<p>Plan around your time, kit and pool hours.</p></section>
+{% if not raw_text %}
+{% if request.args.get('sample') %}<div class="msg">Sample week loaded. Edit the places and times before saving. <a href="{{ url_for('setup') }}">Start blank</a></div>
+{% else %}<p>Want a head start? <a class="link" href="{{ url_for('setup', sample=1) }}">Use a sample week →</a></p>{% endif %}
+{% endif %}
+{% else %}
 <div class="head">
   <div>
-    <div class="eyebrow">{{ 'Getting started' if first else 'Profile' }}</div>
-    <h1>{{ 'Set up your week' if first else form.athlete }}</h1>
+    <div class="eyebrow">Profile</div>
+    <h1>{{ form.athlete }}</h1>
   </div>
 </div>
-<p class="muted" style="max-width:62ch;margin-top:-8px">{{ 'Tell it where you train, when you are free and how fit you are now. Everything can be changed later.' if first else 'Changes apply to the next plan you make.' }}</p>
+<p class="muted" style="max-width:62ch;margin-top:-8px">Changes apply to the next plan you make.</p>
 
+{% endif %}
 {% if zones and known %}
   <h2>Your zones</h2>
   <div class="scroll">
@@ -65,6 +75,12 @@
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="mode" value="form">
 
+  {% if first %}
+  <div class="stages" hidden>
+    <button type="button">1 · Race</button><button type="button">2 · Places</button><button type="button">3 · Times</button>
+  </div>
+  {% endif %}
+  <section class="stage">
   <fieldset>
     <legend>You and your race</legend>
     <div class="grid">
@@ -77,12 +93,20 @@
         </select>
         <span class="hint">Half means 10–16h weeks, double days and a 12-week build. Half-iron races (e.g. IRONMAN 70.3) require you to be 18 on race day.</span>
       </label>
+      <label>Time zone
+        <select name="timezone" data-initial="{{ timezone }}">
+          {% for tz in timezones %}<option {{ 'selected' if tz == (timezone or 'Europe/London') }}>{{ tz }}</option>{% endfor %}
+        </select>
+        <span class="hint">Used for training times and calendar exports.</span>
+      </label>
       <label>Race date <input type="date" name="race_date" value="{{ form.race_date }}">
         <span class="hint">Sets base, build, taper and recovery weeks.</span></label>
     </div>
   </fieldset>
 
-  <fieldset id="fitness">
+  <details id="fitness" {% if not first %}open{% endif %}>
+  <summary>Fitness and training targets <span class="muted">· Optional</span></summary>
+  <fieldset>
     <legend>Current fitness</legend>
     <p class="lead">All optional. Each number turns "by feel" into paces, watts and heart rates for every session and on your watch.</p>
     {% set p = form.profile %}
@@ -112,6 +136,9 @@
     </div>
   </fieldset>
 
+  </details>
+  </section>
+  <section class="stage">
   <h2>Where you train</h2>
   <div id="locs">
     {% for loc in form.locations %}{{ location_block(loop.index0, loc) }}{% endfor %}
@@ -119,6 +146,8 @@
   </div>
   <button type="button" onclick="addLoc()">Add a place</button>
 
+  </section>
+  <section class="stage">
   <h2>When you're free</h2>
   <fieldset>
     <legend>A normal week</legend>
@@ -134,6 +163,7 @@
     {% endfor %}
   </fieldset>
 
+  {% if not hosted and not first %}
   <h2>Holidays, exams, away weeks</h2>
   <fieldset id="ovs">
     <legend>Different weeks</legend>
@@ -152,12 +182,14 @@
     {% if form.templates %}<button type="button" class="quiet" onclick="addOverride()" style="padding-left:0">+ Add dates</button>{% endif %}
   </fieldset>
 
+  {% endif %}
   <fieldset>
     <legend>Sessions</legend>
     <label class="check"><input type="checkbox" name="no_strength" value="1" {{ 'checked' if not strength }}> Don't give me strength sessions</label>
     <p class="small muted" style="margin:6px 0 0 28px;max-width:60ch">Their time goes to swim, bike and run instead. Strength work does help you hold form late in a race, so it's worth doing somewhere, even if not from this plan.</p>
   </fieldset>
 
+  {% if not hosted and not first %}
   <h2>Watch and experiment</h2>
   <fieldset>
     <legend>Watch folder</legend>
@@ -176,9 +208,15 @@
     </label>
   </fieldset>
 
+  {% endif %}
+  </section>
+  <div class="wizard-nav" hidden><button type="button">Back</button><button type="button" class="primary">Continue →</button></div>
+  <div class="msg error" id="setup-error" role="alert" tabindex="-1" hidden></div>
   <div class="save-bar"><button class="primary">Save</button><span class="small muted">Saved settings are checked before anything is written.</span></div>
 </form>
 
+{% if not hosted %}
+{% if not first %}
 <h2 id="garmin">Garmin Connect</h2>
 <fieldset>
   <legend>Personal API</legend>
@@ -204,6 +242,7 @@
   </form>
 </fieldset>
 
+{% endif %}
 <details {{ 'open' if show_raw }} style="margin-top:28px">
   <summary class="btn">Settings file</summary>
   <form method="post" action="{{ url_for('setup_save') }}" style="margin-top:12px">
@@ -215,6 +254,7 @@
   </form>
 </details>
 
+{% endif %}
 <template id="slot-tpl">{{ slot_row('__DAY__', None) }}</template>
 <template id="loc-tpl">{{ location_block('__I__', None) }}</template>
 <template id="ov-tpl">
@@ -235,9 +275,16 @@ function locNames() {
 function refreshLocs() {
   const names = locNames();
   document.querySelectorAll('.loc-select').forEach(sel => {
-    const want = sel.value || sel.dataset.value || names[0] || '';
+    const want = sel.selectedOptions[0]?.dataset.id || '';
+    const original = sel.dataset.value;
+    const places = [...document.querySelectorAll('#locs .loc')].filter(
+      loc => loc.querySelector('.loc-name').value.trim()
+    );
     sel.replaceChildren(...names.map(n => new Option(n, n)));
-    if (names.includes(want)) sel.value = want;
+    [...sel.options].forEach((opt, i) => opt.dataset.id = places[i].dataset.i);
+    const index = places.findIndex(loc => loc.dataset.i === want);
+    if (index >= 0) sel.selectedIndex = index;
+    else if (names.includes(original)) sel.value = original;
     sel.dataset.value = sel.value;
   });
 }
@@ -265,5 +312,69 @@ function toggleHours(box) {
 }
 document.addEventListener('input', e => { if (e.target.classList.contains('loc-name')) refreshLocs(); });
 refreshLocs();
+const stages = document.querySelector('.stages');
+if (stages) {
+  const form = document.querySelector('#setup');
+  const pages = [...form.querySelectorAll('.stage')];
+  const controls = form.querySelector('.wizard-nav');
+  const [back, next] = controls.querySelectorAll('button');
+  let current = 0;
+  function show(i) {
+    current = i;
+    pages.forEach((page, n) => page.hidden = n !== i);
+    [...stages.children].forEach((btn, n) => btn.setAttribute('aria-current', n === i ? 'step' : 'false'));
+    form.querySelector('.save-bar').hidden = i !== 2;
+    controls.hidden = stages.hidden = false;
+    back.hidden = i === 0;
+    next.hidden = i === 2;
+  }
+  function advance(i) {
+    const invalid = pages[current].querySelector(':invalid');
+    if (i > current && invalid) return invalid.reportValidity();
+    show(i);
+    stages.scrollIntoView({block:'nearest'});
+    stages.children[i].focus({preventScroll:true});
+  }
+  [...stages.children].forEach((btn, i) => btn.onclick = () => advance(i));
+  next.onclick = () => advance(current + 1);
+  back.onclick = () => advance(current - 1);
+  form.addEventListener('invalid', e => {
+    const page = pages.indexOf(e.target.closest('.stage'));
+    if (page >= 0) show(page);
+    if (e.target.closest('details')) e.target.closest('details').open = true;
+  }, true);
+  form.addEventListener('submit', e => {
+    if (current < 2) { e.preventDefault(); advance(current + 1); }
+  });
+  show(0);
+}
+const profile = document.querySelector('#setup');
+const zone = profile.elements.timezone;
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+if (!zone.dataset.initial && [...zone.options].some(o => o.value === localZone)) {
+  zone.value = localZone;
+}
+// Keep the entire draft, including dynamically added places, after validation errors.
+profile.addEventListener('submit', async event => {
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  const save = profile.querySelector('.save-bar button');
+  const error = document.querySelector('#setup-error');
+  save.disabled = true;
+  try {
+    const response = await fetch(profile.action, {
+      method: 'POST', body: new FormData(profile), headers: {Accept:'application/json'}
+    });
+    if (response.redirected) return location.assign(response.url);
+    const result = await response.json();
+    if (result.destination) return location.assign(result.destination);
+    error.textContent = result.error;
+  } catch {
+    error.textContent = 'Could not confirm the save. Check your connection and reload if your session expired.';
+  }
+  save.disabled = false;
+  error.hidden = false;
+  error.focus();
+});
 </script>
 {% endblock %}

@@ -1,43 +1,28 @@
 {% extends "base.html" %}
-{% from "_session.html" import full, log_controls with context %}
+{% from "_session.html" import full, log_controls, symbol with context %}
 {% block title %}Today · tri-planner{% endblock %}
-{% block main_class %}narrow{% endblock %}
+{% block main_class %}dashboard{% endblock %}
 {% block body %}
-<div class="head">
-  <div>
-    <div class="eyebrow">{{ day.strftime('%A %d %B') }}</div>
-    <h1>{% if not plan %}Today{% elif cards %}{{ cards|length }} session{{ 's' if cards|length > 1 }} · {{ fmt_min(cards|sum(attribute='s.duration_min')) }}{% else %}Rest day{% endif %}</h1>
-  </div>
-  <div class="nav">
-    <a class="iconbtn" href="{{ url_for('today', d=prev) }}" aria-label="Previous day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></a>
-    {% if not is_today %}<a class="btn" href="{{ url_for('today') }}">Today</a>{% endif %}
-    <a class="iconbtn" href="{{ url_for('today', d=next) }}" aria-label="Next day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></a>
-  </div>
+<section class="scene">
+  <div class="eyebrow">{{ day.strftime('%A %d %B') }} · {{ phase|capitalize }} phase</div>
+  <h1>{% if is_today %}{{ 'Rest day' if plan and not cards else "Today’s training" }}{% else %}{{ day.strftime('%A') }}’s training{% endif %}</h1>
+  <p>{% if not plan %}Build your week around your free time.{% elif cards %}{{ cards|length }} session{{ 's' if cards|length > 1 }} · {{ fmt_min(cards|sum(attribute='s.duration_min')) }}{% else %}No sessions scheduled{% endif %}
+  {% if race and race >= day %}<span> · {{ (race-day).days }} days to race</span>{% endif %}</p>
+</section>
+<div class="strip">
+  <a href="{{ url_for('today', d=prev) }}" aria-label="Previous day">‹</a>
+  {% for d, sports in strip %}
+    <a href="{{ url_for('today', d=d) }}" {% if d == day %}aria-current="date"{% endif %}>
+      {{ d.strftime('%a') }}<strong>{{ d.day }}</strong>
+      <span>{% for sport in sports %}<i class="s-{{ sport }}" title="{{ sport }}"></i>{% endfor %}</span>
+    </a>
+  {% endfor %}
+  <a href="{{ url_for('today', d=next) }}" aria-label="Next day">›</a>
 </div>
-
+{% if not is_today %}<p><a href="{{ url_for('today') }}">Return to today</a></p>{% endif %}
 {% for b in banners %}<div class="msg">{{ b }}</div>{% endfor %}
-
-{% if plan %}
-<div class="toolbar">
-  {% if garmin_ready %}
-  <form method="post" action="{{ url_for('sync') }}">
-    <input type="hidden" name="token" value="{{ token }}">
-    <input type="hidden" name="next" value="{{ url_for('today', d=day) }}">
-    <button class="primary">Sync from Garmin</button>
-  </form>
-  {% endif %}
-  <form method="post" action="{{ url_for('import_files') }}" enctype="multipart/form-data" id="upload">
-    <input type="hidden" name="token" value="{{ token }}">
-    <input type="hidden" name="next" value="{{ url_for('today', d=day) }}">
-    <label class="btn filepick">Add activity files
-      <input type="file" name="files" accept=".fit,.zip" multiple onchange="this.form.submit()">
-    </label>
-  </form>
-  {% if not garmin_ready %}<a class="small muted" href="{{ url_for('setup') }}#garmin">Connect Garmin</a>
-  {% elif sync %}<span class="small muted">{% if sync.error %}Last sync failed: {{ sync.error }}{% else %}Synced {{ sync.at.strftime('%H:%M') }}{% endif %}</span>{% endif %}
-</div>
-{% endif %}
-
+<div class="dash-grid">
+<div>
 {% if ready and ready.level != 'unknown' %}
 <section class="ready ready-{{ ready.level }}" aria-label="Recovery check">
   <div class="row" style="justify-content:space-between">
@@ -65,11 +50,6 @@
 </section>
 {% endif %}
 
-{% if summary %}
-  <div class="small muted tnum">This week: {{ fmt_min(summary.completed_min) }} of {{ fmt_min(summary.planned_min) }} done · {{ summary.logged }} of {{ summary.sessions }} logged</div>
-  <div class="meter"><i style="width: {{ [summary.ratio * 100, 100]|min }}%"></i></div>
-{% endif %}
-
 {% if not plan %}
   <div class="empty" style="margin-top:20px">
     <h3>This week isn't planned yet</h3>
@@ -81,11 +61,11 @@
     </form>
   </div>
 {% else %}
-  <div style="margin-top:20px">
+  <div>
   {% for c in cards %}
     {{ full(c, url_for('today', d=day)) }}
   {% else %}
-    <p class="muted">Nothing planned. Recovery is where the training turns into fitness.</p>
+    <div class="card"><h3>Rest day</h3><p class="muted">Take today off and recover for your next session.</p></div>
   {% endfor %}
   </div>
 
@@ -105,18 +85,58 @@
     </div>
   {% endif %}
 
-  {% if upcoming %}
-    <h2>Coming up</h2>
-    <div class="list">
+{% endif %}
+</div>
+<aside>
+{% if summary %}
+  {% set percent = (summary.ratio * 100)|round|int %}
+  <section class="card">
+    <div class="top-row"><h3>{{ 'This week' if is_today else 'Week of ' ~ week.strftime('%d %b') }}</h3><a class="link" href="{{ url_for('week_view', w=week) }}">View week →</a></div>
+    <div class="completion">
+      <div class="ring" style="--pct:{{ [percent,100]|min }}%"><strong>{{ percent }}%</strong></div>
+      <div><b>{{ fmt_min(summary.completed_min) }}</b> of {{ fmt_min(summary.planned_min) }} done<br><span class="small muted">{{ summary.logged }} of {{ summary.sessions }} sessions logged</span></div>
+    </div>
+    <div class="sportbar">{% for sport, items in plan.placements|groupby('session.discipline') %}<i class="s-{{ sport }}" style="flex:{{ items|sum(attribute='session.duration_min') }}"></i>{% endfor %}</div>
+    <div class="sportkey">{% for sport, items in plan.placements|groupby('session.discipline') %}<span class="sport s-{{ sport }}">{{ sport|capitalize }} {{ fmt_min(items|sum(attribute='session.duration_min')) }}</span>{% endfor %}</div>
+  </section>
+{% endif %}
+{% if upcoming %}
+  <section class="card">
+    <h3>Coming up</h3>
     {% for p in upcoming %}
-      <a class="li" href="{{ url_for('session_detail', week=week, sid=p.session.id) }}">
-        <span class="when">{{ p.slot.on.strftime('%a') }} {{ p.start.strftime('%H:%M') }}</span>
-        <span><span class="t">{{ p.session.title }}</span> <span class="muted">· {{ p.slot.location }}</span></span>
-        <span class="muted tnum">{{ fmt_min(p.session.duration_min) }}</span>
+      <a class="upcoming s-{{ p.session.discipline }}" href="{{ url_for('session_detail', week=week, sid=p.session.id) }}">
+        {{ symbol(p.session.discipline) }}
+        <span><b>{{ p.session.title }}</b><small>{{ p.slot.on.strftime('%a') }} {{ p.start.strftime('%H:%M') }} · {{ p.slot.location }}</small></span>
+        <span>{{ fmt_min(p.session.duration_min) }}</span>
       </a>
     {% endfor %}
-    </div>
-    <p class="small"><a href="{{ url_for('week_view', w=week) }}">Whole week</a></p>
-  {% endif %}
+  </section>
+{% elif not plan %}
+  <section class="card"><h3>{{ distance|capitalize }} triathlon</h3><p>{{ race.strftime('%d %B %Y') if race else 'No race date set' }}</p><a class="link" href="{{ url_for('setup') }}">Edit your profile →</a></section>
 {% endif %}
+{% if plan and not hosted %}
+<section class="card"><h3>Import activities</h3>
+<div class="toolbar">
+  {% if garmin_ready %}
+  <form method="post" action="{{ url_for('sync') }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="next" value="{{ url_for('today', d=day) }}">
+    <button class="primary">Sync from Garmin</button>
+  </form>
+  {% endif %}
+  <form method="post" action="{{ url_for('import_files') }}" enctype="multipart/form-data" id="upload">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="next" value="{{ url_for('today', d=day) }}">
+    <label class="btn filepick">Add activity files
+      <input type="file" name="files" accept=".fit,.zip" multiple onchange="this.form.submit()">
+    </label>
+  </form>
+  {% if not garmin_ready %}<a class="small muted" href="{{ url_for('setup') }}#garmin">Connect Garmin</a>
+  {% elif sync %}<span class="small muted">{% if sync.error %}Last sync failed: {{ sync.error }}{% else %}Synced {{ sync.at.strftime('%H:%M') }}{% endif %}</span>{% endif %}
+</div>
+
+</section>
+{% endif %}
+</aside>
+</div>
 {% endblock %}

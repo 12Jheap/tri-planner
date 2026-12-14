@@ -27,7 +27,7 @@
         <div>
           {% for it in items %}
             <label class="check">
-              <input type="checkbox" name="gone" value="{{ it.uid }}">
+              <input type="checkbox" name="gone" value="{{ it.uid }}" {{ 'checked' if it.uid in request.form.getlist('gone') }}>
               <span class="tnum">{{ it.slot.start.strftime('%H:%M') }}–{{ it.slot.end.strftime('%H:%M') }}</span>
               <span class="muted">{{ it.slot.location }}{% if it.planned %} · {{ it.planned|join(', ') }}{% endif %}</span>
             </label>
@@ -67,12 +67,18 @@
     <legend>Next 24 hours</legend>
     <p class="lead">These stay put unless you tick them, so nothing moves at the last minute without you asking.</p>
     {% for p in soon %}
-      <label class="check"><input type="checkbox" name="flag" value="{{ p.session.id }}">
+      <label class="check"><input type="checkbox" name="flag" value="{{ p.session.id }}" {{ 'checked' if p.session.id in request.form.getlist('flag') }}>
         Move {{ p.session.title }} <span class="muted tnum">({{ p.slot.on.strftime('%a') }} {{ p.start.strftime('%H:%M') }})</span></label>
     {% endfor %}
   </fieldset>
   {% endif %}
 
+  <fieldset>
+    <legend>If the week is too full</legend>
+    <label class="check"><input type="checkbox" name="allow_key_drops" value="1"
+      {{ 'checked' if request.form.get('allow_key_drops') }}> Allow key sessions to be left out</label>
+    <p class="muted small">The planner will try to fit every key session first. If that fails, it will keep as many as possible and show you what it dropped.</p>
+  </fieldset>
   <div class="save-bar"><button class="primary">Re-plan the rest of the week</button></div>
 </form>
 {% endif %}

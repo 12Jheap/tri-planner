@@ -62,6 +62,10 @@ class PlannerError(Exception):
     """Something the athlete can fix (no plan yet, week can't fit, unknown session)."""
 
 
+class ReplanConflict(PlannerError):
+    """Required sessions cannot fit the remaining slots."""
+
+
 class WeekResult(BaseModel):
     week: date
     phase: str
@@ -325,6 +329,7 @@ class Workspace:
         injuries: Sequence[Injury] = (),
         clear_injuries: Sequence[str] = (),
         flags: Sequence[str] = (),
+        allow_key_drops: bool = False,
     ) -> ReplanOutcome:
         week = week or week_start(now.date())
         previous = self.require_plan(week)
@@ -342,10 +347,10 @@ class Workspace:
         res = replan(
             self.cfg, previous, now, p_complete=model.probabilities(), done_ids=done,
             skipped_ids=skipped, flagged=list(flags), unavailable_slots=gone, injuries=active,
-            log=istore.pain_rows(log),
+            log=istore.pain_rows(log), allow_key_drops=allow_key_drops,
         )
         if res.plan.status == "infeasible":
-            raise PlannerError(" ".join(res.notes) or f"Can't re-plan: {res.plan.reason}")
+            raise ReplanConflict(" ".join(res.notes) or f"Can't re-plan: {res.plan.reason}")
         wtype = next((r.week_type for r in log if r.week == week), "facility_aware")
         # The re-plan only covers what's left; keep the earlier sessions so the stored
         # week (and the log) still show what was planned before now.

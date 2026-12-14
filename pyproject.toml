@@ -1,13 +1,14 @@
 [project]
 name = "tri-planner"
 version = "0.1.0"
-description = "Facility-aware triathlon weekly planner (v0, n=1)"
+description = "Facility-aware triathlon training planner"
 requires-python = ">=3.11"
 dependencies = ["ortools>=9.10", "pydantic>=2", "pyyaml", "pandas", "scipy", "icalendar>=6"]
 
 [project.optional-dependencies]
 fit = ["fit-tool"]
 web = ["flask>=3"]
+hosted = ["flask>=3", "fit-tool", "gunicorn>=23"]
 # Garmin's Personal API client (Python 3.12+): `tri-plan sync` and "Sync from Garmin".
 garmin = ["garmin-connect-personal-api-python>=1.0; python_version >= '3.12'"]
 dev = ["pytest", "ruff", "mypy", "types-PyYAML", "pandas-stubs", "flask>=3"]

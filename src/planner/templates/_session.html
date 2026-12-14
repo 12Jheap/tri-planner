@@ -1,3 +1,12 @@
+{% macro symbol(sport) %}
+<span class="symbol s-{{ sport }}" aria-label="{{ sport }}" role="img">
+<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9">
+{% if sport == 'swim' %}<circle cx="17" cy="8" r="2"/><path d="m4 14 8-6-4-3-5 3m9 0 4 6M2 15q2 2 5 0t5 0 5 0 5 0M2 19q2 2 5 0t5 0 5 0 5 0"/>
+{% elif sport == 'bike' %}<circle cx="5" cy="17" r="4"/><circle cx="19" cy="17" r="4"/><path d="m5 17 5-9h7l2 9H5l7-1-4-11H5m12 3-1-4h3"/>
+{% elif sport == 'run' %}<circle cx="16" cy="4" r="2"/><path d="m5 10 4-3 5 1-4 6 5 2-1 6M3 19h4l3-5m4-6 2 4h5"/>
+{% else %}<path d="M3 9v6m3-9v12m12-12v12m3-9v6M6 12h12"/>{% endif %}
+</svg></span>
+{% endmacro %}
 {% macro timeline(c, slim=False) %}
 <div class="timeline{{ ' slim' if slim }}" role="img" aria-label="Workout shape by training zone">
   {%- for z, pct in c.segments %}<i class="z-{{ z }}" style="width:{{ '%.2f'|format(pct) }}%" title="{{ zone_names[z] }}"></i>{% endfor -%}
@@ -93,8 +102,8 @@
 {% set p = c.p %}{% set s = c.s %}
 <article class="card{{ ' done' if c.row }}" id="s-{{ s.id }}">
   <div class="top-row">
-    <span class="sport s-{{ s.discipline }}">{{ s.discipline }}</span>
-    {% if s.key %}<span class="key" title="Key sessions are protected when the week changes">Key</span>{% endif %}
+    <div class="work-label">{{ symbol(s.discipline) }}{{ s.discipline }} {% if s.key %}<span class="key">Key session</span>{% endif %}</div>
+    {% if not detail %}<a class="link" href="{{ url_for('session_detail', week=c.week, sid=s.id) }}">Details →</a>{% endif %}
   </div>
   {% if not detail %}<h3><a href="{{ url_for('session_detail', week=c.week, sid=s.id) }}">{{ s.title }}</a></h3>{% endif %}
   <div class="meta tnum">{{ p.start.strftime('%H:%M') }}–{{ p.end.strftime('%H:%M') }} · {{ p.slot.location }} · {{ fmt_min(s.duration_min) }}{% if c.workout.metres %} · {{ '{:,}'.format(c.workout.metres) }}m{% endif %}</div>

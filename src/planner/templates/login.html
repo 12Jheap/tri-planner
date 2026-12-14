@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Sign in · tri-planner{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block body %}
+<section class="scene"><div class="eyebrow">Triathlon training</div><h1>Plan your week</h1>
+<p>Fit swim, bike and run sessions around your schedule.</p></section>
+<form method="post" class="card">
+  <h3>Private beta</h3>
+  <input type="hidden" name="token" value="{{ token }}">
+  <p>Use your personal invite code each time you sign in. Keep it private.</p>
+  {% if failed %}<p class="msg error" role="alert">Check your invite code and try again.</p>{% endif %}
+  <label>Invite code<input type="password" name="code" required autocomplete="current-password"></label>
+  <p><button class="primary">Sign in</button></p>
+</form>
+{% endblock %}

@@ -1,9 +1,15 @@
-# tri-planner (v0)
+# tri-planner
 
 Triathlon training that fits the week you *actually* have: where you are each day,
 what's there (pool, bike, treadmill), when it's open, and when you're free. It learns
 which slots you really train in, re-plans when life happens, and measures one thing:
 **completed ÷ planned hours**.
+
+## Choose how to run it
+
+For one athlete, use the local command below. For a small invited group,
+see the [private beta guide](docs/private-beta.md) for the separate hosted
+entry point, security assumptions and Garmin developer roadmap.
 
 ## Setup
 
@@ -24,17 +30,20 @@ Windows says `'tri-plan' is not recognized`? Switch your virtual environment on 
 always works. Every `tri-plan ...` command can be run as `python -m planner ...`.
 
 Your browser opens at http://localhost:8000. The first time, it asks you to set up:
-your race, your current fitness (5k time, swim CSS, FTP, heart rate: all optional), where
+your race, time zone, current fitness (5k time, swim CSS, FTP, heart rate: all optional), where
 you train and what's there (and when the
-pool's open), and when you're free each day. Then:
+pool's open), and when you're free each day. **Use a sample week** pre-fills
+two places and six training slots you can edit before saving.
 
-- **Today**: your sessions with how to do each one, and one-tap **Done it** / **Skipped**.
+- **Today**: your sessions with how to do each one, and one-tap **Mark done** / **Skipped**.
   Sessions from earlier in the week that you haven't logged show up underneath.
 - **Week**: the whole week. Plan it, download the calendar file and Garmin workouts.
-- **Changed**: tick the slots you can't make, pause a sport for an injury, or say you're
+- **Changes**: tick the slots you can't make, pause a sport for an injury, or say you're
   back. It re-plans the rest of the week and shows what moved and why.
-- **Progress**: completion per week and per sport, and which slots you actually train in.
-- **Setup**: change anything, including holiday/exam dates. There's an advanced editor for
+  If the week is too full, you can allow the planner to leave out key sessions.
+  It tries the full plan first, then prioritises keeping as many key sessions as possible.
+- **Progress**: your six-week consistency streak, completion per week and per sport, and which slots you actually train in.
+- **Profile**: change anything, including holiday/exam dates. There's an advanced editor for
   the raw file too.
 
 **On your phone:** run `tri-plan web --host 0.0.0.0`, find your computer's IP address
